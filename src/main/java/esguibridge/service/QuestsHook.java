@@ -26,7 +26,7 @@ import java.util.stream.Stream;
 
 public final class QuestsHook {
 
-    private static final Pattern ECO_GIVE_PATTERN = Pattern.compile("eco\\s+give\\s+\\S+\\s+(\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ECO_GIVE_PATTERN = Pattern.compile("(?:^|\\s)/?(?:cmi\\s+)?(?:eco|money)\\s+give\\s+\\S+\\s+\\$?([0-9][0-9,]*(?:\\.[0-9]+)?)(?!\\w)", Pattern.CASE_INSENSITIVE);
 
     public record QuestsSnapshot(JsonObject payload, String etag) {}
 
@@ -160,13 +160,18 @@ public final class QuestsHook {
         return Reply.okPublic(snap.payload(), snap.etag());
     }
 
-    private static double parseRewardMoney(List<String> rewards) {
+    static double parseRewardMoney(List<String> rewards) {
         double sum = 0.0;
+        if (rewards == null) return sum;
         for (String r : rewards) {
+            if (r == null) continue;
             Matcher m = ECO_GIVE_PATTERN.matcher(r);
             if (m.find()) {
                 try {
-                    sum += Double.parseDouble(m.group(1));
+                    double v = Double.parseDouble(m.group(1).replace(",", ""));
+                    if (Double.isFinite(v) && v > 0.0) {
+                        sum += v;
+                    }
                 } catch (NumberFormatException ignored) {
                 }
             }
