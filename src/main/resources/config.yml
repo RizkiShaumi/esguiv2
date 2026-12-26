@@ -42,6 +42,11 @@ max-order-total: 10000000.00
 order-retention-days: 90
 mailbox-retention-days: 90
 
+# Pengaturan katalog shop (/bridge/shop)
+shop:
+  # Sembunyikan section tersembunyi/catch-all (contoh: Z_EverythingElse) secara default
+  include-hidden-sections: false
+
 # Batas ukuran body & timeout main thread
 max-body-bytes: 65536
 main-thread-timeout-ms: 5000

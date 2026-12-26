@@ -54,18 +54,8 @@ public final class QuestsHook {
             Path categoriesFile = questsRoot.resolve("categories.yml");
             if (Files.isRegularFile(categoriesFile)) {
                 YamlConfiguration catYml = YamlConfiguration.loadConfiguration(categoriesFile.toFile());
-                for (String catKey : catYml.getKeys(false)) {
-                    ConfigurationSection sec = catYml.getConfigurationSection(catKey);
-                    if (sec == null) continue;
-                    ConfigurationSection disp = sec.getConfigurationSection("display");
-                    String name = disp != null ? JsonUtil.stripColors(disp.getString("name", catKey)) : catKey;
-                    String iconId = disp != null ? disp.getString("type", "book").toLowerCase(Locale.ROOT) : "book";
-
-                    JsonObject catObj = new JsonObject();
-                    catObj.addProperty("key", catKey);
-                    catObj.addProperty("name", name);
-                    catObj.addProperty("iconId", iconId);
-                    categoriesMap.put(catKey, catObj);
+                categoriesMap.putAll(parseCategoriesYaml(catYml));
+                for (String catKey : categoriesMap.keySet()) {
                     questsByCategory.put(catKey, new ArrayList<>());
                 }
             }
@@ -158,6 +148,38 @@ public final class QuestsHook {
             return Reply.notModified(snap.etag());
         }
         return Reply.okPublic(snap.payload(), snap.etag());
+    }
+
+    static Map<String, JsonObject> parseCategoriesYaml(ConfigurationSection root) {
+        Map<String, JsonObject> categoriesMap = new LinkedHashMap<>();
+        if (root == null) return categoriesMap;
+
+        ConfigurationSection categoriesSec = root.isConfigurationSection("categories")
+                ? root.getConfigurationSection("categories")
+                : root;
+        if (categoriesSec == null) return categoriesMap;
+
+        for (String catKey : categoriesSec.getKeys(false)) {
+            ConfigurationSection sec = categoriesSec.getConfigurationSection(catKey);
+            if (sec == null) continue;
+            ConfigurationSection disp = sec.getConfigurationSection("display");
+            String rawName = disp != null ? disp.getString("name", "") : "";
+            String name = JsonUtil.stripColors(rawName);
+            if (name.isEmpty()) name = catKey;
+
+            String rawType = disp != null ? disp.getString("type", "") : "";
+            String iconId = rawType == null ? "" : rawType.trim().toLowerCase(Locale.ROOT).replace("minecraft:", "");
+            if (iconId.isEmpty() || "air".equals(iconId)) {
+                iconId = "book";
+            }
+
+            JsonObject catObj = new JsonObject();
+            catObj.addProperty("key", catKey);
+            catObj.addProperty("name", name);
+            catObj.addProperty("iconId", iconId);
+            categoriesMap.put(catKey, catObj);
+        }
+        return categoriesMap;
     }
 
     static double parseRewardMoney(List<String> rewards) {

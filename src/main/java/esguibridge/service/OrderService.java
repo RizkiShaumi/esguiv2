@@ -66,6 +66,8 @@ public final class OrderService {
 
     public record ShopSnapshot(JsonObject payload, String etag, long capturedAtMs) {}
 
+    record SectionMeta(String label, String iconId, boolean hidden, boolean subSection) {}
+
     private final EsguiBridgePlugin plugin;
     private final Path ordersDir;
     private final Path mailboxDir;
@@ -75,10 +77,12 @@ public final class OrderService {
     private final BigDecimal maxOrderTotal;
     private final long orderRetentionDays;
     private final long mailboxRetentionDays;
+    private final boolean includeHiddenSections;
 
     private final ConcurrentHashMap<String, UUID> knownNames = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> nameLastSeen = new ConcurrentHashMap<>();
     private volatile ShopSnapshot cachedShopSnapshot;
+    private volatile Map<String, String> shopPathToRawPath = Map.of();
 
     public OrderService(
             EsguiBridgePlugin plugin,
@@ -87,6 +91,18 @@ public final class OrderService {
             double maxOrderTotal,
             long orderRetentionDays,
             long mailboxRetentionDays
+    ) {
+        this(plugin, maxLines, maxQtyPerLine, maxOrderTotal, orderRetentionDays, mailboxRetentionDays, false);
+    }
+
+    public OrderService(
+            EsguiBridgePlugin plugin,
+            int maxLines,
+            int maxQtyPerLine,
+            double maxOrderTotal,
+            long orderRetentionDays,
+            long mailboxRetentionDays,
+            boolean includeHiddenSections
     ) {
         this.plugin = plugin;
         Path dataDir = plugin.getDataFolder().toPath();
@@ -98,6 +114,7 @@ public final class OrderService {
         this.maxOrderTotal = BigDecimal.valueOf(Math.max(1.0, maxOrderTotal)).setScale(2, RoundingMode.HALF_UP);
         this.orderRetentionDays = Math.max(1, orderRetentionDays);
         this.mailboxRetentionDays = Math.max(1, mailboxRetentionDays);
+        this.includeHiddenSections = includeHiddenSections;
     }
 
     public void initStorage() throws IOException {
@@ -242,66 +259,89 @@ public final class OrderService {
             Map<String, ShopSection> sectionsMap = EconomyShopGUIHook.getSections();
             if (sectionsMap == null) return;
 
-            Map<String, JsonObject> sectionMeta = loadSectionMetaFromYaml();
+            Path sectionsDir = plugin.getDataFolder().toPath().resolveSibling("EconomyShopGUI").resolve("sections");
+            Map<String, SectionMeta> sectionMeta = loadSectionMetaFromYaml(sectionsDir, plugin.getLogger());
             JsonArray sectionsArr = new JsonArray();
             JsonArray itemsArr = new JsonArray();
             Set<String> seenSections = new HashSet<>();
+            Set<String> seenRawKeys = new HashSet<>();
+            Set<String> usedPaths = new HashSet<>();
+            Map<String, String> nextPathMap = new HashMap<>();
 
             for (Map.Entry<String, ShopSection> entry : sectionsMap.entrySet()) {
                 String secKey = entry.getKey();
                 ShopSection section = entry.getValue();
-                if (section == null) continue;
+                if (section == null || !seenSections.add(secKey.toLowerCase(Locale.ROOT))) continue;
 
-                if (seenSections.add(secKey)) {
-                    JsonObject meta = sectionMeta.get(secKey);
-                    JsonObject secObj = new JsonObject();
-                    secObj.addProperty("key", secKey);
-                    secObj.addProperty("label", meta != null && meta.has("label") ? meta.get("label").getAsString() : prettifyId(secKey));
-                    secObj.addProperty("iconId", meta != null && meta.has("iconId") ? meta.get("iconId").getAsString() : "chest");
-                    sectionsArr.add(secObj);
+                SectionMeta meta = sectionMeta.get(secKey.toLowerCase(Locale.ROOT));
+                boolean isSubSection = section.isSubSection() || (meta != null && meta.subSection());
+                boolean hidden = isHiddenSection(secKey, section.isHidden(), meta != null && meta.hidden(), isSubSection);
+                if (!includeHiddenSections && hidden) {
+                    continue;
                 }
 
+                String firstItemMaterial = null;
                 Collection<ShopItem> shopItems = section.getShopItems();
-                if (shopItems == null) continue;
-                for (ShopItem si : shopItems) {
-                    if (si == null || si.hasItemError() || si.isDisplayItem() || si.isHidden()) continue;
-                    if (si.getEcoType() == null || si.getEcoType().getType() != EconomyType.VAULT) continue;
+                if (shopItems != null) {
+                    for (ShopItem si : shopItems) {
+                        if (si == null || si.hasItemError() || si.isDisplayItem() || si.isHidden()) continue;
+                        if (si.getEcoType() == null || si.getEcoType().getType() != EconomyType.VAULT) continue;
 
-                    ItemStack sample = si.getItemToGive();
-                    if (sample == null || sample.getType().isAir()) continue;
+                        ItemStack sample = si.getItemToGive();
+                        if (sample == null || sample.getType().isAir()) continue;
 
-                    int bundleCount = Math.max(1, sample.getAmount());
-                    double rawBuyTotal = getBaseBuyPrice(si, sample);
-                    double rawSellTotal = getBaseSellPrice(si, sample);
-                    boolean buyable = rawBuyTotal > 0.0;
-                    boolean sellable = rawSellTotal > 0.0;
+                        String rawItemPath = si.getItemPath();
+                        String uniquePath = resolveUniqueShopPath(secKey, rawItemPath, seenRawKeys, usedPaths);
+                        if (uniquePath == null) continue;
 
-                    JsonObject itemObj = new JsonObject();
-                    itemObj.addProperty("path", normalizeShopPath(secKey, si.getItemPath()));
-                    itemObj.addProperty("id", sample.getType().getKey().getKey());
-                    itemObj.addProperty("displayName", resolveDisplayName(si, sample));
-                    itemObj.addProperty("count", bundleCount);
-                    itemObj.addProperty("buyable", buyable);
-                    itemObj.addProperty("sellable", sellable);
-                    if (buyable) {
-                        double unit = JsonUtil.round2Double(rawBuyTotal / bundleCount);
-                        itemObj.addProperty("buyUnit", unit);
-                        itemObj.addProperty("buyTotal", JsonUtil.round2Double(unit * bundleCount));
-                    } else {
-                        itemObj.add("buyUnit", JsonNull.INSTANCE);
-                        itemObj.add("buyTotal", JsonNull.INSTANCE);
+                        String itemId = sample.getType().getKey().getKey();
+                        if (firstItemMaterial == null && itemId != null && !itemId.isBlank() && !"air".equalsIgnoreCase(itemId)) {
+                            firstItemMaterial = itemId;
+                        }
+                        if (rawItemPath != null && !rawItemPath.isBlank()) {
+                            nextPathMap.put(uniquePath.toLowerCase(Locale.ROOT), rawItemPath);
+                        }
+
+                        int bundleCount = Math.max(1, sample.getAmount());
+                        double rawBuyTotal = getBaseBuyPrice(si, sample);
+                        double rawSellTotal = getBaseSellPrice(si, sample);
+                        boolean buyable = rawBuyTotal > 0.0;
+                        boolean sellable = rawSellTotal > 0.0;
+
+                        JsonObject itemObj = new JsonObject();
+                        itemObj.addProperty("path", uniquePath);
+                        itemObj.addProperty("id", itemId);
+                        itemObj.addProperty("displayName", resolveDisplayName(si, sample));
+                        itemObj.addProperty("count", bundleCount);
+                        itemObj.addProperty("buyable", buyable);
+                        itemObj.addProperty("sellable", sellable);
+                        if (buyable) {
+                            double unit = JsonUtil.round2Double(rawBuyTotal / bundleCount);
+                            itemObj.addProperty("buyUnit", unit);
+                            itemObj.addProperty("buyTotal", JsonUtil.round2Double(unit * bundleCount));
+                        } else {
+                            itemObj.add("buyUnit", JsonNull.INSTANCE);
+                            itemObj.add("buyTotal", JsonNull.INSTANCE);
+                        }
+                        if (sellable) {
+                            double unit = JsonUtil.round2Double(rawSellTotal / bundleCount);
+                            itemObj.addProperty("sellUnit", unit);
+                            itemObj.addProperty("sellTotal", JsonUtil.round2Double(unit * bundleCount));
+                        } else {
+                            itemObj.add("sellUnit", JsonNull.INSTANCE);
+                            itemObj.add("sellTotal", JsonNull.INSTANCE);
+                        }
+                        itemObj.add("enchants", serializeEnchants(sample));
+                        itemsArr.add(itemObj);
                     }
-                    if (sellable) {
-                        double unit = JsonUtil.round2Double(rawSellTotal / bundleCount);
-                        itemObj.addProperty("sellUnit", unit);
-                        itemObj.addProperty("sellTotal", JsonUtil.round2Double(unit * bundleCount));
-                    } else {
-                        itemObj.add("sellUnit", JsonNull.INSTANCE);
-                        itemObj.add("sellTotal", JsonNull.INSTANCE);
-                    }
-                    itemObj.add("enchants", serializeEnchants(sample));
-                    itemsArr.add(itemObj);
                 }
+
+                JsonObject secObj = new JsonObject();
+                secObj.addProperty("key", secKey);
+                secObj.addProperty("label", meta != null && meta.label() != null && !meta.label().isBlank() ? meta.label() : prettifyId(secKey));
+                secObj.addProperty("iconId", resolveSectionIconId(meta, firstItemMaterial));
+                secObj.addProperty("hidden", hidden);
+                sectionsArr.add(secObj);
             }
 
             JsonObject payload = new JsonObject();
@@ -316,6 +356,7 @@ public final class OrderService {
             hashBase.add("sections", sectionsArr);
             hashBase.add("items", itemsArr);
             String etag = "\"" + JsonUtil.sha256Hex(JsonUtil.GSON.toJson(hashBase)).substring(0, 24) + "\"";
+            this.shopPathToRawPath = Map.copyOf(nextPathMap);
             this.cachedShopSnapshot = new ShopSnapshot(payload, etag, now);
         } catch (Throwable t) {
             plugin.getLogger().log(Level.WARNING, "Gagal memperbarui snapshot katalog shop", t);
@@ -697,13 +738,14 @@ public final class OrderService {
             String sectionKey = shopPath.contains("/") ? shopPath.substring(0, shopPath.indexOf('/')) : shopPath.split("\\.")[0];
             ShopSection section = EconomyShopGUIHook.getShopSection(sectionKey);
             if (section != null && section.getShopItems() != null) {
+                List<ShopItem> eligible = new ArrayList<>();
                 for (ShopItem si : section.getShopItems()) {
                     if (si == null || si.hasItemError() || si.isDisplayItem()) continue;
-                    String p1 = normalizeShopPath(sectionKey, si.getItemPath());
-                    String p2 = si.getItemPath();
-                    if (shopPath.equalsIgnoreCase(p1) || shopPath.equalsIgnoreCase(p2)) {
-                        return si;
-                    }
+                    eligible.add(si);
+                }
+                ShopItem found = findShopItemByPath(sectionKey, shopPath, this.shopPathToRawPath, eligible, ShopItem::getItemPath);
+                if (found != null) {
+                    return found;
                 }
             }
             throw new FailException(400, "invalid-order", "Unknown shopPath: " + shopPath);
@@ -997,26 +1039,100 @@ public final class OrderService {
         return sb.toString();
     }
 
-    private Map<String, JsonObject> loadSectionMetaFromYaml() {
-        Map<String, JsonObject> map = new HashMap<>();
-        Path esguiDir = plugin.getDataFolder().toPath().resolveSibling("EconomyShopGUI").resolve("sections");
-        if (!Files.isDirectory(esguiDir)) return map;
-        try (Stream<Path> s = Files.list(esguiDir)) {
+    static String resolveUniqueShopPath(String secKey, String rawItemPath, Set<String> seenRawKeys, Set<String> usedPaths) {
+        String rawNorm = rawItemPath == null ? "" : rawItemPath.trim().toLowerCase(Locale.ROOT);
+        if (!rawNorm.isEmpty()) {
+            String rawKey = secKey.toLowerCase(Locale.ROOT) + "\0" + rawNorm;
+            if (!seenRawKeys.add(rawKey)) {
+                return null;
+            }
+        }
+        String base = normalizeShopPath(secKey, rawItemPath);
+        if (usedPaths.add(base.toLowerCase(Locale.ROOT))) {
+            return base;
+        }
+        int suffix = 2;
+        while (true) {
+            String candidate = base + "_" + suffix;
+            if (usedPaths.add(candidate.toLowerCase(Locale.ROOT))) {
+                return candidate;
+            }
+            suffix++;
+        }
+    }
+
+    static String resolveSectionIconId(SectionMeta meta, String firstItemMaterial) {
+        if (meta != null && meta.iconId() != null && !meta.iconId().isBlank() && !"air".equalsIgnoreCase(meta.iconId())) {
+            return meta.iconId().toLowerCase(Locale.ROOT).replace("minecraft:", "");
+        }
+        if (firstItemMaterial != null && !firstItemMaterial.isBlank() && !"air".equalsIgnoreCase(firstItemMaterial)) {
+            return firstItemMaterial.toLowerCase(Locale.ROOT).replace("minecraft:", "");
+        }
+        return "chest";
+    }
+
+    static <T> T findShopItemByPath(
+            String sectionKey,
+            String shopPath,
+            Map<String, String> pathToRawPath,
+            Collection<T> items,
+            Function<T, String> rawPathGetter
+    ) {
+        if (shopPath == null || shopPath.isBlank() || items == null) return null;
+        String exactRawTarget = pathToRawPath != null ? pathToRawPath.get(shopPath.toLowerCase(Locale.ROOT)) : null;
+        if (exactRawTarget != null) {
+            for (T item : items) {
+                String raw = rawPathGetter.apply(item);
+                if (exactRawTarget.equalsIgnoreCase(raw)) {
+                    return item;
+                }
+            }
+        }
+        for (T item : items) {
+            String raw = rawPathGetter.apply(item);
+            String p1 = normalizeShopPath(sectionKey, raw);
+            if (shopPath.equalsIgnoreCase(p1) || (raw != null && shopPath.equalsIgnoreCase(raw))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    static boolean isHiddenSection(String secKey, boolean apiHidden, boolean yamlHidden, boolean isSubSection) {
+        if (secKey != null && secKey.equalsIgnoreCase("Z_EverythingElse")) return true;
+        return (apiHidden || yamlHidden) && !isSubSection;
+    }
+
+    static Map<String, SectionMeta> loadSectionMetaFromYaml(Path sectionsDir) {
+        return loadSectionMetaFromYaml(sectionsDir, null);
+    }
+
+    static Map<String, SectionMeta> loadSectionMetaFromYaml(Path sectionsDir, java.util.logging.Logger logger) {
+        Map<String, SectionMeta> map = new HashMap<>();
+        if (sectionsDir == null || !Files.isDirectory(sectionsDir)) return map;
+        try (Stream<Path> s = Files.walk(sectionsDir)) {
             for (Path p : (Iterable<Path>) s::iterator) {
+                if (!Files.isRegularFile(p)) continue;
                 String name = p.getFileName().toString();
-                if (!name.endsWith(".yml")) continue;
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".yml")) continue;
                 String secKey = name.substring(0, name.length() - 4);
                 YamlConfiguration yml = YamlConfiguration.loadConfiguration(p.toFile());
                 ConfigurationSection itemSec = yml.getConfigurationSection("item");
                 String label = itemSec != null ? JsonUtil.stripColors(itemSec.getString("displayname", "")) : "";
                 if (label.isEmpty()) label = prettifyId(secKey);
-                String mat = itemSec != null ? itemSec.getString("material", "CHEST") : "CHEST";
-                JsonObject o = new JsonObject();
-                o.addProperty("label", label);
-                o.addProperty("iconId", mat.toLowerCase(Locale.ROOT).replace("minecraft:", ""));
-                map.put(secKey, o);
+                String rawMat = itemSec != null ? itemSec.getString("material", "") : "";
+                String iconId = rawMat == null ? "" : rawMat.trim().toLowerCase(Locale.ROOT).replace("minecraft:", "");
+                if (iconId.isEmpty() || "air".equals(iconId)) {
+                    iconId = null;
+                }
+                boolean hidden = yml.getBoolean("hidden", false);
+                boolean subSection = yml.getBoolean("sub-section", false);
+                map.put(secKey.toLowerCase(Locale.ROOT), new SectionMeta(label, iconId, hidden, subSection));
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (logger != null) {
+                logger.log(Level.WARNING, "Gagal membaca metadata section EconomyShopGUI: " + e.getMessage());
+            }
         }
         return map;
     }

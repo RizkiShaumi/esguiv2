@@ -99,7 +99,8 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
                 cfg.getInt("max-qty-per-line", 2304),
                 cfg.getDouble("max-order-total", 10_000_000.0),
                 cfg.getLong("order-retention-days", 90L),
-                cfg.getLong("mailbox-retention-days", 90L)
+                cfg.getLong("mailbox-retention-days", 90L),
+                cfg.getBoolean("shop.include-hidden-sections", false)
         );
         try {
             riwayatService.init();
