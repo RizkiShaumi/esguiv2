@@ -32,4 +32,12 @@ class BridgeAuthKeysTest {
         assertEquals(List.of(), BridgeAuth.findShortKeyIds(raw));
         assertFalse(new BridgeAuth(Map.of("k1", "short"), BridgeAuth.SignatureMode.V2).hasKeys());
     }
+
+    @Test
+    void formatsShortKeyWarningWithIdAndLengthWithoutSecret() {
+        String msg = BridgeAuth.formatShortKeyWarning("k2", "too-short");
+        assertEquals("Key 'k2' diabaikan: panjang 9 karakter (minimal 32).", msg);
+        assertFalse(msg.contains("too-short"));
+        assertEquals("Key 'secret' diabaikan: panjang 0 karakter (minimal 32).", BridgeAuth.formatShortKeyWarning("secret", null));
+    }
 }

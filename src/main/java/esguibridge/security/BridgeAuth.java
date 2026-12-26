@@ -68,6 +68,11 @@ public final class BridgeAuth {
         return shortIds;
     }
 
+    public static String formatShortKeyWarning(String keyId, String rawValue) {
+        int len = rawValue == null ? 0 : rawValue.length();
+        return "Key '" + keyId + "' diabaikan: panjang " + len + " karakter (minimal 32).";
+    }
+
     public boolean hasKeys() {
         return !keys.isEmpty();
     }
