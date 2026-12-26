@@ -2,12 +2,6 @@
 
 Plugin PaperMC (1.21+ / Java 21–25) yang mengimplementasikan **MC Bridge API Contract v2** secara penuh dan tetap kompatibel dengan data `orders/`, `mailbox/`, `/klaim`, dan `audit.log` dari v1.
 
-## Cara Build `.jar` Menggunakan Builder Online (GitHub Actions)
-
-1. Buat repository baru di GitHub (bisa Private).
-2. Upload seluruh isi folder `EsguiBridge-v2` ini ke repository tersebut (termasuk folder `.github/workflows/build.yml`).
-3. Buka tab **Actions** di GitHub → klik workflow **Build EsguiBridge v2** (atau jalankan **Run workflow**).
-4. Setelah selesai (status hijau), unduh artifact **`EsguiBridge-2.0.0`** yang berisi file `EsguiBridge-2.0.0.jar`.
 
 ## Cara Pasang & Migrasi di Server (`panel.nexuscloud.id`)
 
@@ -33,7 +27,4 @@ Plugin PaperMC (1.21+ / Java 21–25) yang mengimplementasikan **MC Bridge API C
 - **Personal:** `GET /bridge/player/:mcUsername`, `.../inventory`, `.../jobs`, `.../quests`, `.../riwayat`
 - **Orders:** `POST /bridge/orders` (`maxOrderTotal`, `deliverIfOffline`, `Idempotency-Key`)
 - **Publik (Cache + ETag):** `GET /bridge/shop`, `GET /bridge/jobs`, `GET /bridge/quests`, `GET /bridge/leaderboard`, `GET /bridge/server/status`
-
-## Catatan Keamanan (`online-mode=false`)
-
-Server Anda memakai `online-mode=false` dengan `white-list=true` dan belum memasang plugin login (`AuthMe`/`nLogin`). Jika nanti `white-list` dimatikan agar server terbuka untuk umum, disarankan memasang `AuthMe` atau `nLogin` — `EsguiBridge v2` akan otomatis mendeteksi dan mewajibkan pemain `/login` sebelum bisa memakai `/mcbridge link <kode>`.
+`.
