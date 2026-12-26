@@ -67,6 +67,7 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
     private int chatMaxLength;
     private final AtomicLong chatSeq = new AtomicLong(0);
     private final ConcurrentLinkedDeque<ChatMessage> chatBuffer = new ConcurrentLinkedDeque<>();
+    private int apiEventDepth = 0;
 
     @Override
     public void onEnable() {
@@ -345,9 +346,18 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
         getServer().getScheduler().runTaskLater(this, () -> orderService.refreshShopSnapshotOnMainThread(), 5L);
     }
 
+    public void fireApiTransactionEvent(PostTransactionEvent event) {
+        apiEventDepth++;
+        try {
+            Bukkit.getPluginManager().callEvent(event);
+        } finally {
+            apiEventDepth--;
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEsguiTransaction(PostTransactionEvent event) {
-        if (event.getTransactionType() == Transaction.Type.API_BUY || event.getTransactionType() == Transaction.Type.API_SELL) {
+        if (apiEventDepth > 0) {
             return;
         }
         if (event.getTransactionResult() != Transaction.Result.SUCCESS || event.getPlayer() == null) {
@@ -359,7 +369,7 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
                 ? event.getShopItem().getItemToGive().getType().getKey().getKey()
                 : "unknown";
         String itemName = event.getShopItem() != null
-                ? JsonUtil.stripColors(event.getShopItem().getDisplayname())
+                ? JsonUtil.stripColors(OrderService.resolveDisplayName(event.getShopItem()))
                 : itemId;
         if (itemName.isEmpty()) itemName = itemId;
         double signedAmount = isBuy ? -Math.abs(event.getPrice()) : Math.abs(event.getPrice());

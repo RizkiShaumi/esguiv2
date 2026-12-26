@@ -51,7 +51,7 @@ public final class RiwayatService {
         String itemId = mixed ? null : lines.get(0).id();
         String itemLabel = mixed
                 ? lines.size() + " jenis item"
-                : JsonUtil.stripColors(lines.get(0).shopItem().getDisplayname());
+                : JsonUtil.stripColors(OrderService.resolveDisplayName(lines.get(0).shopItem()));
         if (itemLabel == null || itemLabel.isEmpty()) {
             itemLabel = mixed ? lines.size() + " jenis item" : lines.get(0).id();
         }

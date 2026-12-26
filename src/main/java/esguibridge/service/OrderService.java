@@ -271,8 +271,8 @@ public final class OrderService {
                     if (sample == null || sample.getType().isAir()) continue;
 
                     int bundleCount = Math.max(1, sample.getAmount());
-                    double rawBuyTotal = si.getBuyPrice();
-                    double rawSellTotal = si.getSellPrice();
+                    double rawBuyTotal = getBaseBuyPrice(si, sample);
+                    double rawSellTotal = getBaseSellPrice(si, sample);
                     boolean buyable = rawBuyTotal > 0.0;
                     boolean sellable = rawSellTotal > 0.0;
 
@@ -678,10 +678,10 @@ public final class OrderService {
                             online,
                             line.qty(),
                             line.subtotal().doubleValue(),
-                            isBuy ? Transaction.Type.API_BUY : Transaction.Type.API_SELL,
+                            isBuy ? Transaction.Type.BUY_SCREEN : Transaction.Type.SELL_SCREEN,
                             Transaction.Result.SUCCESS
                     );
-                    Bukkit.getPluginManager().callEvent(evt);
+                    plugin.fireApiTransactionEvent(evt);
                 } catch (Throwable ignored) {
                 }
             }
@@ -724,8 +724,8 @@ public final class OrderService {
                     ItemStack st = si.getItemToGive();
                     if (st == null) continue;
                     if (!st.getType().getKey().getKey().equalsIgnoreCase(normalizedId)) continue;
-                    if (isBuy && si.getBuyPrice() <= 0) continue;
-                    if (!isBuy && si.getSellPrice() <= 0) continue;
+                    if (isBuy && getBaseBuyPrice(si, st) <= 0) continue;
+                    if (!isBuy && getBaseSellPrice(si, st) <= 0) continue;
                     if (displayName != null && !displayName.isBlank()) {
                         String dn = resolveDisplayName(si, st);
                         if (!dn.equalsIgnoreCase(displayName.trim())) continue;
@@ -747,10 +747,11 @@ public final class OrderService {
         if (si.getEcoType() == null || si.getEcoType().getType() != EconomyType.VAULT) {
             throw new FailException(400, "invalid-order", "Item uses another currency.");
         }
-        if (isBuy && si.getBuyPrice() <= 0) {
+        ItemStack sample = si.getItemToGive();
+        if (isBuy && getBaseBuyPrice(si, sample) <= 0) {
             throw new FailException(400, "invalid-order", "Item cannot be bought.");
         }
-        if (!isBuy && si.getSellPrice() <= 0) {
+        if (!isBuy && getBaseSellPrice(si, sample) <= 0) {
             throw new FailException(400, "invalid-order", "Item cannot be sold.");
         }
         if (si.getLimitedStockMode() != 0 || si.getLimitedSellMode() != 0) {
@@ -762,27 +763,76 @@ public final class OrderService {
         if (!isBuy && (si.isMaxSell(qty) || si.isMinSell(qty))) {
             throw new FailException(400, "invalid-order", "qty is outside the shop limits.");
         }
-        if (si.isFixedStackSize() && si.getFixedStackSize() > 0 && qty % si.getFixedStackSize() != 0) {
-            throw new FailException(400, "invalid-order", "qty must be a multiple of " + si.getFixedStackSize() + ".");
+        int fixedStack = getOptionalFixedStackSize(si);
+        if (fixedStack > 0 && qty % fixedStack != 0) {
+            throw new FailException(400, "invalid-order", "qty must be a multiple of " + fixedStack + ".");
         }
-        if (si.getRequirements() != null) {
-            if (online == null) {
-                throw new FailException(409, "player-offline", "This item has requirements, the player must be online.");
-            }
-            if (!si.getRequirements().meetsRequirements(online, false)) {
-                throw new FailException(400, "invalid-order", "Player does not meet item requirements.");
-            }
+        Boolean meetsReq = checkOptionalRequirements(si, online);
+        if (Boolean.FALSE.equals(meetsReq)) {
+            throw new FailException(400, "invalid-order", "Player does not meet item requirements.");
         }
         if (online != null && !EconomyShopGUIHook.hasPermissions(si, online)) {
             throw new FailException(400, "invalid-order", "Player is not allowed to trade this item.");
         }
     }
 
+    private static double getBaseBuyPrice(ShopItem si, ItemStack sample) {
+        if (si == null || sample == null || !EconomyShopGUIHook.isBuyAble(si)) return -1.0;
+        int amount = Math.max(1, sample.getAmount());
+        return EconomyShopGUIHook.getItemBuyPrice(si, amount);
+    }
+
+    private static double getBaseSellPrice(ShopItem si, ItemStack sample) {
+        if (si == null || sample == null || !EconomyShopGUIHook.isSellAble(si)) return -1.0;
+        Double price = EconomyShopGUIHook.getItemSellPrice(si, sample);
+        return price != null ? price : -1.0;
+    }
+
+    private static int getOptionalFixedStackSize(ShopItem si) {
+        try {
+            Object fixed = si.getClass().getMethod("isFixedStackSize").invoke(si);
+            if (Boolean.TRUE.equals(fixed)) {
+                Object size = si.getClass().getMethod("getFixedStackSize").invoke(si);
+                if (size instanceof Number n) return n.intValue();
+            }
+        } catch (ReflectiveOperationException ignored) {
+        }
+        return 0;
+    }
+
+    private static Boolean checkOptionalRequirements(ShopItem si, Player online) {
+        Object req;
+        try {
+            req = si.getClass().getMethod("getRequirements").invoke(si);
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+        if (req == null) return null;
+        if (online == null) {
+            throw new FailException(409, "player-offline", "This item has requirements, the player must be online.");
+        }
+        try {
+            Object ok = req.getClass().getMethod("meetsRequirements", Player.class, boolean.class).invoke(req, online, false);
+            return Boolean.TRUE.equals(ok);
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
     private static double computeLiveUnitPrice(ShopItem si, Player online, boolean isBuy) {
-        int bundle = Math.max(1, si.getItemToGive().getAmount());
-        double totalPrice = isBuy
-                ? (online != null ? si.getBuyPrice(online) : si.getBuyPrice())
-                : si.getSellPrice(online);
+        ItemStack sample = si.getItemToGive();
+        int bundle = Math.max(1, sample.getAmount());
+        double totalPrice;
+        if (isBuy) {
+            totalPrice = online != null
+                    ? EconomyShopGUIHook.getItemBuyPrice(si, online, bundle)
+                    : EconomyShopGUIHook.getItemBuyPrice(si, bundle);
+        } else {
+            Double p = online != null
+                    ? EconomyShopGUIHook.getItemSellPrice(si, sample, online)
+                    : EconomyShopGUIHook.getItemSellPrice(si, sample);
+            totalPrice = p != null ? p : 0.0;
+        }
         return JsonUtil.round2Double(totalPrice / bundle);
     }
 
@@ -884,7 +934,7 @@ public final class OrderService {
         if (meta == null) return arr;
         Map<Enchantment, Integer> ench = (meta instanceof EnchantmentStorageMeta esm)
                 ? esm.getStoredEnchants()
-                : meta.getEnchantments();
+                : meta.getEnchants();
         List<Map.Entry<Enchantment, Integer>> sorted = new ArrayList<>(ench.entrySet());
         sorted.sort(Comparator.comparing(e -> e.getKey().getKey().getKey()));
         for (Map.Entry<Enchantment, Integer> e : sorted) {
@@ -896,15 +946,36 @@ public final class OrderService {
         return arr;
     }
 
+    public static String resolveDisplayName(ShopItem si) {
+        if (si == null) return "";
+        ItemStack sample = si.getItemToGive();
+        if (sample == null) sample = si.getShopItem();
+        return resolveDisplayName(si, sample);
+    }
+
     private static String resolveDisplayName(ShopItem si, ItemStack sample) {
-        String dn = JsonUtil.stripColors(si.getDisplayname());
-        if (!dn.isEmpty()) return dn;
-        ItemMeta meta = sample.getItemMeta();
-        if (meta != null && meta.hasDisplayName() && meta.displayName() != null) {
-            String plain = PlainTextComponentSerializer.plainText().serialize(meta.displayName()).trim();
-            if (!plain.isEmpty()) return plain;
+        if (sample != null) {
+            ItemMeta meta = sample.getItemMeta();
+            if (meta != null && meta.hasDisplayName() && meta.displayName() != null) {
+                String plain = JsonUtil.stripColors(PlainTextComponentSerializer.plainText().serialize(meta.displayName())).trim();
+                if (!plain.isEmpty()) return plain;
+            }
         }
-        return prettifyId(sample.getType().getKey().getKey());
+        ItemStack shopItem = si != null ? si.getShopItem() : null;
+        if (shopItem != null) {
+            ItemMeta meta = shopItem.getItemMeta();
+            if (meta != null && meta.hasDisplayName() && meta.displayName() != null) {
+                String plain = JsonUtil.stripColors(PlainTextComponentSerializer.plainText().serialize(meta.displayName())).trim();
+                if (!plain.isEmpty()) return plain;
+            }
+        }
+        if (sample != null) {
+            return prettifyId(sample.getType().getKey().getKey());
+        }
+        if (shopItem != null) {
+            return prettifyId(shopItem.getType().getKey().getKey());
+        }
+        return "unknown";
     }
 
     private static String normalizeShopPath(String secKey, String rawItemPath) {
