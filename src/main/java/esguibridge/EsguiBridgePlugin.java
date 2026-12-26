@@ -445,11 +445,16 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
         String legacySecret = cfg.getString("secret", "");
         ConfigurationSection keysSec = cfg.getConfigurationSection("keys");
         if (keysSec != null) {
+            Map<String, String> rawKeys = new HashMap<>();
             for (String keyId : keysSec.getKeys(false)) {
                 String val = keysSec.getString(keyId, "");
+                rawKeys.put(keyId, val);
                 if (val != null && val.length() >= 32) {
                     keys.put(keyId, val);
                 }
+            }
+            for (String shortId : BridgeAuth.findShortKeyIds(rawKeys)) {
+                getLogger().warning("Key '" + shortId + "' diabaikan: panjang minimal 32 karakter.");
             }
         }
         if (keys.isEmpty()) {
@@ -466,6 +471,8 @@ public final class EsguiBridgePlugin extends JavaPlugin implements Listener {
                 saveConfig();
                 keys.put("k1", gen);
                 getLogger().warning("Rahasia HMAC baru dibuat di plugins/EsguiBridge/config.yml (key-id: k1)");
+            } else {
+                getLogger().warning("Key 'secret' diabaikan: panjang minimal 32 karakter.");
             }
         }
         return keys;

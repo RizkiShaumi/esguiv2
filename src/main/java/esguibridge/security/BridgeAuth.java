@@ -53,6 +53,21 @@ public final class BridgeAuth {
         this.mode = mode;
     }
 
+    public static List<String> findShortKeyIds(Map<String, String> keySecrets) {
+        if (keySecrets == null || keySecrets.isEmpty()) {
+            return List.of();
+        }
+        List<String> shortIds = new ArrayList<>();
+        for (Map.Entry<String, String> entry : keySecrets.entrySet()) {
+            String val = entry.getValue();
+            if (val != null && !val.isBlank() && val.length() < 32) {
+                shortIds.add(entry.getKey());
+            }
+        }
+        shortIds.sort(Comparator.naturalOrder());
+        return shortIds;
+    }
+
     public boolean hasKeys() {
         return !keys.isEmpty();
     }
