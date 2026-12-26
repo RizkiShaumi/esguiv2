@@ -1,0 +1,18 @@
+name: EsguiBridge
+version: ${project.version}
+main: esguibridge.EsguiBridgePlugin
+api-version: '1.21'
+description: Bridge HTTP/HTTPS ber-HMAC v2 untuk EconomyShopGUI, Jobs, Quests, dan Pairing
+depend: [Vault, EconomyShopGUI]
+softdepend: [Jobs, Quests, Essentials, AuthMe, nLogin, OpeNLogin, floodgate, Geyser-Spigot]
+commands:
+  klaim:
+    description: Ambil barang kiriman dari toko web
+    usage: /klaim
+  mcbridge:
+    description: Verifikasi akun web atau cek status bridge
+    usage: /mcbridge link <kode>
+permissions:
+  esguibridge.admin:
+    description: Akses command admin EsguiBridge
+    default: op

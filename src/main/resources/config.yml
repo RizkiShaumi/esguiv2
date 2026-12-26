@@ -1,0 +1,65 @@
+# Alamat & port HTTP/HTTPS bridge. Port harus dialokasikan di panel. Perubahan butuh restart.
+bind: 0.0.0.0
+port: 19384
+
+# Rahasia HMAC v1 (fallback sebagai key-id "k1" bila bagian keys kosong).
+# Kosong = dibuat otomatis saat plugin menyala.
+secret: ""
+
+# Manajemen multi-key v2 (header X-Bridge-Key-Id). Mendukung rotasi secret tanpa downtime.
+# Jika kosong, plugin memakai "secret" di atas sebagai key-id "k1".
+keys:
+  k1: ""
+
+# Mode verifikasi signature:
+# - v2: hanya menerima canonicalRequest v2 (wajib X-Bridge-Key-Id)
+# - hybrid: menerima v2 dan v1 selama masa transisi backend
+signature-mode: v2
+
+# Konfigurasi HTTPS / TLS (wajib di v2 produksi).
+tls:
+  enabled: true
+  # Path relatif terhadap folder server (/home/container) atau path absolut.
+  # Di panel NexusCloud (/ssl), sertifikat ada di ssl/cert.pem & ssl/privkey.pem.
+  cert-path: "ssl/cert.pem"
+  key-path: "ssl/privkey.pem"
+  # Set true HANYA jika di depan port ini ada reverse proxy HTTPS (Nginx/Caddy/Cloudflare),
+  # atau selama masa transisi sementara v1 -> v2.
+  allow-insecure-http: false
+  # Jika true, loopback (127.0.0.1 / ::1) diizinkan HTTP biasa untuk dev lokal.
+  allow-local-http: true
+
+# Daftar IP proxy terpercaya untuk membaca X-Forwarded-For (contoh: ["127.0.0.1"]).
+trusted-proxies: []
+
+# IP backend yang diizinkan. Kosong = semua IP (tetap wajib tanda tangan HMAC).
+allowed-ips: []
+
+# Batas transaksi order
+max-lines: 54
+max-qty-per-line: 2304
+max-order-total: 10000000.00
+order-retention-days: 90
+mailbox-retention-days: 90
+
+# Batas ukuran body & timeout main thread
+max-body-bytes: 65536
+main-thread-timeout-ms: 5000
+snapshot-refresh-seconds: 60
+
+# Pairing /mcbridge link
+pairing:
+  default-ttl-seconds: 300
+  max-ttl-seconds: 600
+  case-insensitive-username: false
+  require-auth-plugin-login: true
+
+# Riwayat transaksi (/bridge/player/:mcUsername/riwayat)
+riwayat:
+  max-entries-per-player: 2000
+
+# Opsional: Relay chat web (default false demi keamanan)
+chat-relay:
+  enabled: false
+  rate-limit-per-minute: 10
+  max-length: 256
