@@ -53,7 +53,7 @@ public final class JobsHook {
             Object jPlayer = fetchJobsPlayer(op.getUniqueId());
             int maxJobs = readMaxJobs(jPlayer);
             double points = readPoints(jPlayer);
-            double bonusPct = 0.0;
+            double bonusPct = extractBonusPercent(jPlayer);
 
             JsonArray jobsArr = new JsonArray();
             if (jPlayer != null) {
@@ -157,7 +157,7 @@ public final class JobsHook {
                         qo.addProperty("completed", completed);
                         qo.addProperty("reward", "$" + JsonUtil.round2(rewardMoney));
                         qo.addProperty("rewardMoney", JsonUtil.round2Double(rewardMoney));
-                        qo.addProperty("rewardPoints", 0);
+                        qo.addProperty("rewardPoints", extractRewardPoints(quest));
                         if (validUntil > 0) {
                             qo.addProperty("resetAt", JsonUtil.isoOf(validUntil));
                         } else {
@@ -415,6 +415,28 @@ public final class JobsHook {
             return stack.getType().getKey().getKey();
         }
         return fallback;
+    }
+
+    static double extractBonusPercent(Object jPlayer) {
+        Object val = invokeAny(jPlayer, "getBonus", "getBoost");
+        if (val instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isFinite(d)) {
+                return JsonUtil.round2Double(Math.max(0.0, d));
+            }
+        }
+        return 0.0;
+    }
+
+    static int extractRewardPoints(Object quest) {
+        Object val = invokeAny(quest, "getRewardPoints", "getPointsReward", "getPoints");
+        if (val instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isFinite(d) && d > 0.0) {
+                return (int) Math.round(d);
+            }
+        }
+        return 0;
     }
 
     private static Object invokeNoArg(Object target, String method) {
